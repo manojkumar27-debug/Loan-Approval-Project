@@ -18,23 +18,94 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    .stApp { background: #f5f7fb; }
-    [data-testid="stHeader"] { background: rgba(245, 247, 251, .92); }
+    :root {
+        color-scheme: dark;
+        --page: #0b1220;
+        --panel: #111c2f;
+        --panel-raised: #17243a;
+        --text: #f1f5f9;
+        --muted: #b7c5d8;
+        --border: #2b3d56;
+        --accent: #38bdf8;
+    }
+    html, body, [data-testid="stAppViewContainer"], .stApp {
+        background: var(--page);
+        color: var(--text);
+    }
+    [data-testid="stHeader"] {
+        background: rgba(11, 18, 32, .94);
+    }
+    [data-testid="stSidebar"] {
+        background: var(--panel);
+        border-right: 1px solid var(--border);
+    }
+    [data-testid="stMain"] {
+        background:
+            radial-gradient(ellipse at 75% 0%, rgba(35, 101, 164, .20), transparent 45%),
+            var(--page);
+    }
+    [data-testid="stMarkdownContainer"],
+    [data-testid="stMarkdownContainer"] p,
+    [data-testid="stWidgetLabel"] p,
+    [data-testid="stFileUploader"] label,
+    label, .stCheckbox, .stRadio {
+        color: var(--text);
+    }
+    [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {
+        color: var(--muted);
+    }
+    h1, h2, h3, [data-testid="stHeader"] {
+        color: var(--text);
+    }
     .hero {
         padding: 1.8rem 2rem;
         border-radius: 18px;
         color: #fff;
-        background: linear-gradient(120deg, #123b70, #216bb3);
+        background: linear-gradient(120deg, #102746, #155e9b 65%, #087e8b);
+        border: 1px solid rgba(148, 193, 230, .28);
+        box-shadow: 0 16px 38px rgba(0, 0, 0, .24);
         margin-bottom: 1.4rem;
     }
     .hero h1 { margin: 0 0 .35rem; font-size: 2rem; }
     .hero p { margin: 0; color: #dceaff; }
     div[data-testid="stMetric"] {
-        background: #fff;
-        border: 1px solid #e6eaf0;
+        background: var(--panel);
+        border: 1px solid var(--border);
         padding: 1rem;
         border-radius: 12px;
     }
+    [data-testid="stMetricLabel"], [data-testid="stMetricValue"] {
+        color: var(--text);
+    }
+    [data-testid="stFileUploaderDropzone"] {
+        background: var(--panel-raised);
+        border: 1px dashed #52749b;
+        border-radius: 12px;
+    }
+    [data-testid="stFileUploaderDropzone"] *,
+    [data-testid="stFileUploaderDropzone"] small {
+        color: var(--text) !important;
+    }
+    [data-testid="stDataFrame"], [data-testid="stTable"] {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        overflow: hidden;
+    }
+    .stButton > button, .stDownloadButton > button {
+        border-radius: 9px;
+        font-weight: 600;
+    }
+    .stButton > button[kind="primary"] {
+        background: #087e8b;
+        border-color: #38bdf8;
+        color: #fff;
+    }
+    .stButton > button[kind="primary"]:hover {
+        background: #0e7490;
+        border-color: #7dd3fc;
+        color: #fff;
+    }
+    hr { border-color: var(--border); }
     </style>
     """,
     unsafe_allow_html=True,
