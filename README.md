@@ -29,8 +29,14 @@ python eligibility.py predict --csv "C:\path\to\new_applicants.csv"
 
 The default output is `outputs\eligibility_predictions.csv`. It contains each
 applicant's approval probability and a threshold-based `Eligible` or
-`Not eligible` prediction. The default cutoff is 0.5; override it with
-`--threshold`, for example `--threshold 0.6`.
+`Not eligible` prediction, plus the strongest model factors lowering the score
+for rejected applicants. When training data includes `Default_Risk` (or
+`Target_Loan_Default`) labels, the output also includes a default probability
+and an optimized annual interest-rate estimate for eligible applicants.
+Rates are unavailable when training has no default labels or when an applicant
+is rejected or has no feasible rate under the configured pricing limits. The
+default cutoff is 0.5; override it with `--threshold`, for example
+`--threshold 0.6`.
 
 ## Web interface
 
@@ -41,7 +47,21 @@ python -m streamlit run app.py
 ```
 
 Upload an applicant CSV in the browser, choose the probability cutoff, and
-select **Analyze eligibility**. The dashboard displays and exports the results.
+select **Analyze eligibility**. The dashboard includes portfolio overview,
+approval and default comparisons, feature distributions, a correlation heatmap,
+and PCA plots, as well as applicant scoring charts, rejection factors, and
+available rate estimates.
+
+## Cleaned dataset and analysis
+
+Run the end-to-end workflow with `python main.py`. After the source data is
+loaded, duplicate rows are removed, impossible negative numeric values are
+treated as missing, and remaining numeric and categorical values are imputed
+for analysis. The resulting 10,000-row dataset is saved to
+`outputs\cleaned_data.csv` and can be downloaded from the dashboard. The CIBIL
+missing-value flag is retained so median imputation does not hide missing
+credit scores. Model preprocessing still fits its imputation separately on
+training data to avoid evaluation leakage.
 
 Applicant inputs must include the 60 `F01_...` through `F60_...` model
 features. Source-specific aliases used by the training CSV are normalized.

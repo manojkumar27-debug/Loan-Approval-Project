@@ -12,6 +12,7 @@ from sklearn.pipeline import Pipeline
 
 from data_loader import FEATURES, normalize_schema
 from preprocessing import clean_data, make_preprocessor
+from pricing_optimizer import PricingParameters, optimize_individual
 
 DEFAULT_MODEL_PATH = Path("outputs") / "loan_eligibility_model.joblib"
 MODEL_VERSION = 1
@@ -67,6 +68,29 @@ def train_eligibility_model(csv_path, model_path=DEFAULT_MODEL_PATH):
         "approval_rate": float(y.mean()),
         "model": model,
     }
+    if "Default_Risk" in data:
+        default_target = pd.to_numeric(data["Default_Risk"], errors="coerce")
+        labeled_defaults = default_target.notna()
+        default_values = set(default_target[labeled_defaults].unique())
+        if not default_values.issubset({0, 1}):
+            raise ValueError(
+                f"Default_Risk must be encoded as binary 0/1; found {default_values}."
+            )
+        if labeled_defaults.any() and default_target[labeled_defaults].nunique() == 2:
+            default_model = Pipeline([
+                ("preprocess", make_preprocessor(X.loc[labeled_defaults])),
+                ("classifier", LogisticRegression(
+                    max_iter=2000,
+                    solver="lbfgs",
+                    random_state=42,
+                )),
+            ])
+            default_model.fit(
+                X.loc[labeled_defaults],
+                default_target[labeled_defaults].astype(int).to_numpy(),
+            )
+            artifact["default_model"] = default_model
+
     destination = Path(model_path).expanduser()
     destination.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(artifact, destination)
@@ -107,7 +131,9 @@ def predict_eligibility_dataframe(data, artifact, threshold=None):
     if missing:
         raise ValueError(f"Applicant CSV is missing model features: {missing}")
 
-    probabilities = artifact["model"].predict_proba(data[feature_columns])[:, 1]
+    model_inputs = data[feature_columns]
+    probabilities = artifact["model"].predict_proba(model_inputs)[:, 1]
+    eligible = probabilities >= decision_threshold
     results = pd.DataFrame()
     if "Applicant_ID" in data:
         results["Applicant_ID"] = data["Applicant_ID"].to_numpy()
@@ -115,10 +141,100 @@ def predict_eligibility_dataframe(data, artifact, threshold=None):
         results["row_number"] = np.arange(1, len(data) + 1)
     results["approval_probability"] = probabilities
     results["predicted_eligibility"] = np.where(
-        probabilities >= decision_threshold, "Eligible", "Not eligible"
+        eligible, "Eligible", "Not eligible"
     )
+    rejection_reasons = _rejection_reasons(
+        model_inputs, artifact["model"], feature_columns, eligible
+    )
+    results["rejection_reason"] = [
+        reason if is_eligible else
+        f"Approval probability {probability:.1%} is below the "
+        f"{decision_threshold:.1%} cutoff. {reason}"
+        for reason, is_eligible, probability in zip(
+            rejection_reasons, eligible, probabilities
+        )
+    ]
+    if "default_model" in artifact:
+        default_probabilities = artifact["default_model"].predict_proba(model_inputs)[:, 1]
+        results["default_probability"] = default_probabilities
+        principals = data["Loan_Amount"].to_numpy(dtype=float)
+        pricing_parameters = PricingParameters()
+        prices = []
+        for principal, default_probability in zip(principals, default_probabilities):
+            if np.isfinite(principal) and principal > 0:
+                prices.append(
+                    optimize_individual(principal, default_probability, pricing_parameters)
+                )
+            else:
+                prices.append({"approved": False, "rate": np.nan})
+        results["recommended_interest_rate_pct"] = [
+            price["rate"] * 100 if is_eligible and price["approved"] else np.nan
+            for is_eligible, price in zip(eligible, prices)
+        ]
+        pricing_status = []
+        for is_eligible, price, principal in zip(eligible, prices, principals):
+            if is_eligible and price["approved"]:
+                pricing_status.append("Rate available")
+            elif not is_eligible:
+                pricing_status.append("Not offered")
+            elif not np.isfinite(principal) or principal <= 0:
+                pricing_status.append("Unavailable: missing or invalid loan amount")
+            else:
+                pricing_status.append("No feasible rate under pricing limits")
+        results["pricing_status"] = pricing_status
+    else:
+        results["default_probability"] = np.nan
+        results["recommended_interest_rate_pct"] = np.nan
+        results["pricing_status"] = "Unavailable: train with Default_Risk labels"
     results["threshold"] = decision_threshold
     return results
+
+
+def _rejection_reasons(model_inputs, model, feature_columns, eligible):
+    """Summarize the strongest negative linear-model contributions per applicant."""
+    classifier = model.named_steps["classifier"]
+    if not hasattr(classifier, "coef_"):
+        return np.where(eligible, "No rejection reason (eligible).",
+                        "Model does not expose feature-level explanations.")
+
+    preprocessor = model.named_steps["preprocess"]
+    transformed = np.asarray(preprocessor.transform(model_inputs), dtype=float)
+    contributions = transformed * classifier.coef_[0]
+    feature_names = preprocessor.named_steps["columns"].get_feature_names_out()
+    reasons = []
+    for row_index, is_eligible in enumerate(eligible):
+        if is_eligible:
+            reasons.append("No rejection reason (eligible).")
+            continue
+        negative_features = np.flatnonzero(contributions[row_index] < 0)
+        strongest = negative_features[
+            np.argsort(contributions[row_index, negative_features])[:3]
+        ]
+        details = []
+        for feature_index in strongest:
+            encoded_name = str(feature_names[feature_index])
+            source_column = next(
+                (
+                    column for column in feature_columns
+                    if encoded_name == column or encoded_name.startswith(column + "_")
+                ),
+                None,
+            )
+            if source_column is None:
+                continue
+            label = source_column.split("_", 1)[-1].replace("_", " ")
+            value = model_inputs.iloc[row_index][source_column]
+            if pd.isna(value):
+                details.append(f"{label} (missing)")
+            elif isinstance(value, (int, float, np.integer, np.floating)):
+                details.append(f"{label} ({value:.3g})")
+            else:
+                details.append(f"{label} ({value})")
+        reasons.append(
+            "Model factors lowering score: " + "; ".join(details)
+            if details else "No single input factor stood out in the model."
+        )
+    return reasons
 
 
 def parse_args():

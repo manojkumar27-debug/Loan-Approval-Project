@@ -67,13 +67,61 @@ class CibilClipper(BaseEstimator, TransformerMixin):
 def clean_data(df: pd.DataFrame, drop_duplicates=True) -> pd.DataFrame:
     """Remove duplicates and represent impossible negative numeric values as missing."""
     cleaned = (df.drop_duplicates() if drop_duplicates else df).copy()
-    if "F09_CIBIL_Score" in cleaned:
-        cleaned["F10_CIBIL_Missing_Flag"] = cleaned["F09_CIBIL_Score"].isna().astype(int)
+    existing_cibil_missing = (
+        pd.to_numeric(cleaned["F10_CIBIL_Missing_Flag"], errors="coerce")
+        .fillna(0)
+        .eq(1)
+        if "F10_CIBIL_Missing_Flag" in cleaned
+        else pd.Series(False, index=cleaned.index)
+    )
     for column in NUMERIC:
         if column in cleaned:
             cleaned[column] = pd.to_numeric(cleaned[column], errors="coerce")
             cleaned.loc[cleaned[column] < 0, column] = np.nan
+    if "F09_CIBIL_Score" in cleaned:
+        cleaned["F10_CIBIL_Missing_Flag"] = (
+            cleaned["F09_CIBIL_Score"].isna() | existing_cibil_missing
+        ).astype(int)
     return cleaned.reset_index(drop=True)
+
+
+def clean_data_for_export(df: pd.DataFrame, drop_duplicates=True) -> pd.DataFrame:
+    """Clean rows and impute missing values for a standalone analysis-ready CSV."""
+    cleaned = clean_data(df, drop_duplicates=drop_duplicates)
+
+    for column in cleaned.select_dtypes(include=[np.number]).columns:
+        if cleaned[column].isna().any():
+            median = cleaned[column].median()
+            if pd.isna(median):
+                raise ValueError(f"Cannot impute {column}: it contains no numeric values.")
+            cleaned[column] = cleaned[column].fillna(median)
+
+    categorical_columns = [
+        column for column in cleaned.columns
+        if pd.api.types.is_object_dtype(cleaned[column].dtype)
+        or pd.api.types.is_string_dtype(cleaned[column].dtype)
+        or isinstance(cleaned[column].dtype, pd.CategoricalDtype)
+    ]
+    for column in categorical_columns:
+        missing = cleaned[column].isna()
+        if not missing.any():
+            continue
+        if column == "Applicant_ID":
+            cleaned.loc[missing, column] = [
+                f"UNKNOWN_{row_number:06d}"
+                for row_number in range(1, int(missing.sum()) + 1)
+            ]
+            continue
+        modes = cleaned.loc[~missing, column].mode()
+        if modes.empty:
+            cleaned[column] = cleaned[column].astype("object").fillna("Unknown")
+        else:
+            cleaned[column] = cleaned[column].astype("object").fillna(modes.iloc[0])
+
+    if cleaned.isna().any().any():
+        missing_columns = cleaned.columns[cleaned.isna().any()].tolist()
+        raise ValueError(f"Could not impute missing values in columns: {missing_columns}")
+    return cleaned
 
 
 def _ordinal_categories(training: pd.DataFrame):

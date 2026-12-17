@@ -10,7 +10,7 @@ from data_loader import load_data
 from dimensionality_reduction import fit_pca
 from evaluation_reporting import evaluate_models
 from models import train_models
-from preprocessing import split_and_preprocess
+from preprocessing import clean_data_for_export, split_and_preprocess
 from pricing_optimizer import run_pricing
 from statistical_tests import approved_rejected_z_tests
 
@@ -20,6 +20,10 @@ def run(csv_path=None, output_dir="outputs", synthetic_samples=10000):
     output.mkdir(parents=True, exist_ok=True)
     data = load_data(csv_path, n_samples=synthetic_samples)
     print(f"Loaded {len(data):,} records with {len(data.columns):,} columns.")
+    cleaned_data = clean_data_for_export(data)
+    cleaned_path = output / "cleaned_data.csv"
+    cleaned_data.to_csv(cleaned_path, index=False)
+    print(f"Cleaned data saved: {cleaned_path.resolve()}")
 
     print("\nOBJECTIVE 1 — Data validation and leak-free preprocessing")
     print(f"Loan approval rate: {data['Loan_Status'].mean():.1%}")
